@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Orb Runner</title>
+<meta name="claude:search" content="Orb Runner is a 3D physics platformer. Roll a glowing ball across floating platforms and collect all seven orbs against the clock. Works with keyboard or touch joystick. Similar to Marble Blast style games.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#0b1020;--fg:#e8f0ff;--ac:#4df0c8}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1020;--fg:#e8f0ff}}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;overflow:hidden;touch-action:none}
+canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;display:flex;justify-content:space-between;padding:12px 16px;font-weight:700;font-size:18px;pointer-events:none}
+#msg{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(11,16,32,.8);text-align:center;gap:12px;padding:24px}
+#msg h1{margin:0;font-size:36px;color:var(--ac)}
+button{font:inherit;font-weight:700;padding:12px 28px;border:0;border-radius:24px;background:var(--ac);color:#062;cursor:pointer}
+#joy{position:fixed;left:24px;bottom:calc(32px + env(safe-area-inset-bottom,0px));width:120px;height:120px;border-radius:50%;border:2px solid rgba(255,255,255,.3)}
+#knob{position:absolute;left:40px;top:40px;width:40px;height:40px;border-radius:50%;background:rgba(77,240,200,.7)}
+#jump{position:fixed;right:24px;bottom:calc(48px + env(safe-area-inset-bottom,0px));width:84px;height:84px;border-radius:50%;padding:0}
+</style></head><body>
+<div id="hud"><span id="orbs">Orbs 0/7</span><span id="time">0.0s</span></div>
+<div id="joy"><div id="knob"></div></div><button id="jump">JUMP</button>
+<div id="msg"><h1>ORB RUNNER</h1><p>Collect all 7 orbs. WASD/arrows + Space, or use the touch controls.</p><button id="go">Loading…</button></div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script type="module">
+const RAPIER=(await import('https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.12.0/+esm')).default;
+await RAPIER.init();
+const $=id=>document.getElementById(id);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x0b1020);scene.fog=new THREE.Fog(0x0b1020,20,60);
+const cam=new THREE.PerspectiveCamera(60,1,.1,100);
+const ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.shadowMap.enabled=true;
+document.body.prepend(ren.domElement);
+const sun=new THREE.DirectionalLight(0xffffff,1);sun.position.set(10,25,10);sun.castShadow=true;sun.shadow.camera.left=-25;sun.shadow.camera.right=25;sun.shadow.camera.top=25;sun.shadow.camera.bottom=-25;
+scene.add(sun,new THREE.HemisphereLight(0x88aaff,0x203040,.7));
+const world=new RAPIER.World({x:0,y:-25,z:0});
+// level (original, generated in code)
+const P=[[0,0,0,8,8],[0,.5,-9,5,5],[7,1.2,-12,5,5],[13,2,-6,5,5],[9,3,1,5,5],[2,3.8,5,5,5],[-5,2.8,5,5,5],[-9,1.6,-2,5,5]];
+const pm=new THREE.MeshStandardMaterial({color:0x2a3b6b,roughness:.6});
+P.forEach(([x,y,z,w,d],i)=>{
+  const m=new THREE.Mesh(new THREE.BoxGeometry(w,1,d),pm);m.position.set(x,y-.5,z);m.receiveShadow=m.castShadow=true;scene.add(m);
+  const e=new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry),new THREE.LineBasicMaterial({color:0x4df0c8}));m.add(e);
+  world.createCollider(RAPIER.ColliderDesc.cuboid(w/2,.5,d/2).setTranslation(x,y-.5,z));
+});
+// player
+const body=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0,2,0).setCcdEnabled(true).setLinearDamping(.1));
+world.createCollider(RAPIER.ColliderDesc.ball(.5).setFriction(.8).setRestitution(0),body);
+const ball=new THREE.Mesh(new THREE.SphereGeometry(.5,32,24),new THREE.MeshStandardMaterial({color:0xffb347,metalness:.3,roughness:.3}));ball.castShadow=true;scene.add(ball);
+// orbs
+const og=new THREE.IcosahedronGeometry(.35,1),om=new THREE.MeshStandardMaterial({color:0x4df0c8,emissive:0x4df0c8,emissiveIntensity:.8});
+const orbs=P.slice(1).map(([x,y,z])=>{const m=new THREE.Mesh(og,om);m.position.set(x,y+1.1,z);scene.add(m);return m});
+// input
+const k={},joy={x:0,y:0};let jumpQ=false;
+addEventListener('keydown',e=>{k[e.code]=1;if(e.code==='Space')jumpQ=true});addEventListener('keyup',e=>k[e.code]=0);
+$('jump').addEventListener('pointerdown',e=>{e.preventDefault();jumpQ=true});
+const J=$('joy'),K=$('knob');
+const mv=e=>{const r=J.getBoundingClientRect();let dx=(e.clientX-r.left-60)/50,dy=(e.clientY-r.top-60)/50,l=Math.hypot(dx,dy);if(l>1){dx/=l;dy/=l}joy.x=dx;joy.y=dy;K.style.transform=`translate(${dx*40}px,${dy*40}px)`};
+J.addEventListener('pointerdown',e=>{J.setPointerCapture(e.pointerId);mv(e)});J.addEventListener('pointermove',e=>{if(e.buttons||e.pressure)mv(e)});
+J.addEventListener('pointerup',()=>{joy.x=joy.y=0;K.style.transform=''});
+// state
+let got=0,t=0,playing=false,camYaw=0;
+const G=window.__game={get got(){return got},get playing(){return playing},get pos(){return body.translation()},get time(){return t}};
+function reset(){body.setTranslation({x:0,y:2,z:0},true);body.setLinvel({x:0,y:0,z:0},true)}
+function start(){got=0;t=0;orbs.forEach(o=>o.visible=true);reset();playing=true;$('msg').style.display='none'}
+$('go').onclick=start;$('go').textContent='Play';
+function resize(){ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+const clock=new THREE.Clock();let acc=0;
+function grounded(){const p=body.translation();return !!world.castRay(new RAPIER.Ray({x:p.x,y:p.y,z:p.z},{x:0,y:-1,z:0}),.56,true,undefined,undefined,undefined,body)}
+(function loop(){requestAnimationFrame(loop);
+  const dt=Math.min(clock.getDelta(),.05);
+  if(playing){
+    t+=dt;
+    let ix=(k.KeyD||k.ArrowRight?1:0)-(k.KeyA||k.ArrowLeft?1:0)+joy.x,iz=(k.KeyS||k.ArrowDown?1:0)-(k.KeyW||k.ArrowUp?1:0)+joy.y;
+    const l=Math.hypot(ix,iz);if(l>1){ix/=l;iz/=l}
+    const v=body.linvel(),a=grounded()?.25:.08;
+    body.setLinvel({x:v.x+(ix*8-v.x)*a,y:v.y,z:v.z+(iz*8-v.z)*a},true);
+    if(jumpQ&&grounded())body.setLinvel({x:body.linvel().x,y:9,z:body.linvel().z},true);
+    jumpQ=false;
+    world.timestep=dt;world.step();
+    const p=body.translation();
+    if(p.y<-10)reset();
+    orbs.forEach(o=>{if(o.visible&&o.position.distanceTo(p)<.9){o.visible=false;got++}});
+    if(got===7){playing=false;$('msg').style.display='flex';$('msg').querySelector('h1').textContent='YOU WIN';$('msg').querySelector('p').textContent=`Time: ${t.toFixed(1)}s`;$('go').textContent='Play again'}
+    $('orbs').textContent=`Orbs ${got}/7`;$('time').textContent=t.toFixed(1)+'s';
+  }
+  const p=body.translation(),q=body.rotation();
+  ball.position.set(p.x,p.y,p.z);ball.quaternion.set(q.x,q.y,q.z,q.w);
+  orbs.forEach((o,i)=>{o.rotation.y+=dt*2;o.position.y+=Math.sin(performance.now()/400+i)*.002});
+  cam.position.lerp(new THREE.Vector3(p.x,p.y+7,p.z+10),.08);cam.lookAt(p.x,p.y,p.z);
+  sun.target.position.set(p.x,p.y,p.z);sun.target.updateMatrixWorld();
+  ren.render(scene,cam);
+})();
+</script></body></html>
